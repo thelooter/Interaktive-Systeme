@@ -164,6 +164,37 @@ void updatePaw() {
     }
 }
 
+// --- Emotions -----------------------------------------------------------
+// Common-cathode RGB: HIGH = on. All four colours are pure on/off mixes.
+enum Emotion : uint8_t { EMO_OFF, EMO_HAPPY, EMO_SAD, EMO_ANGRY, EMO_FAREWELL };
+
+void setColor(bool r, bool g, bool b) {
+    digitalWrite(PIN_LED_RED,   r);
+    digitalWrite(PIN_LED_GREEN, g);
+    digitalWrite(PIN_LED_BLUE,  b);
+}
+
+void showEmotion(Emotion e) {
+    switch (e) {
+        case EMO_HAPPY:    setColor(true, true, false); break; // yellow  (Gelb)
+        case EMO_SAD:      setColor(false, false, true); break; // blue    (Blau)
+        case EMO_ANGRY:    setColor(true, false, false); break; // red     (Rot)
+        case EMO_FAREWELL: setColor(true, false, true); break; // purple  (Lila)
+        case EMO_OFF:
+        default:           setColor(false, false, false); break;
+    }
+}
+
+const __FlashStringHelper* emotionName(Emotion e) {
+    switch (e) {
+        case EMO_HAPPY:    return F("HAPPY");
+        case EMO_SAD:      return F("SAD");
+        case EMO_ANGRY:    return F("ANGRY");
+        case EMO_FAREWELL: return F("FAREWELL");
+        default:           return F("OFF");
+    }
+}
+
 constexpr unsigned long REPORT_INTERVAL_MS = 250;
 unsigned long lastReport = 0;
 
@@ -198,6 +229,13 @@ void loop() {
         personPresent = false;
     }
 
+    // --- Emotion selection ---
+    // Content (yellow) whenever the key is safely on the tail; lonely (blue)
+    // once it's gone. Richer greeting/farewell/anxious states arrive with the
+    // occupancy logic.
+    Emotion emo = keyPresent ? EMO_HAPPY : EMO_SAD;
+    showEmotion(emo);
+
     // --- Throttled status report ---
     if (now - lastReport >= REPORT_INTERVAL_MS) {
         lastReport = now;
@@ -213,6 +251,8 @@ void loop() {
             Serial.print(cm);
             Serial.print(F("cm"));
         }
+
+        Serial.print(F(" EMO="));   Serial.print(emotionName(emo));
         Serial.println();
     }
 }
