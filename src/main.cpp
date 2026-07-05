@@ -18,8 +18,19 @@ constexpr uint8_t PIN_ECHO = 8;
 constexpr uint8_t PIN_SERVO = 9;
 Servo servo;
 
-// Paw resting position
+// Smaller delay = faster movement (per 1-degree step)
+constexpr unsigned long PAW_UP_STEP_DELAY_MS   = 12;
+constexpr unsigned long PAW_DOWN_STEP_DELAY_MS = 16;
+
+// Dwell times at the top/bottom of the sweep
+constexpr unsigned long PAW_DWELL_TOP_MS    = 120;
+constexpr unsigned long PAW_DWELL_BOTTOM_MS = 700;
+
+
+// Paw positions
 constexpr int PAW_DOWN = 20;
+constexpr int PAW_UP = 80;
+
 
 //Buzzer PIN
 constexpr uint8_t PIN_BUZZER = 12;
@@ -108,19 +119,73 @@ long medianDistance() {
     return tmp[distCount / 2];
 }
 
+// --- Non-blocking continuous paw sweep ---
+enum PawPhase : uint8_t { PAW_MOVING_UP, PAW_DWELL_TOP, PAW_MOVING_DOWN, PAW_DWELL_BOTTOM };
+
+int           pawPos        = PAW_DOWN;
+PawPhase      pawPhase      = PAW_MOVING_UP;
+unsigned long pawLastStep   = 0;
+
+// Call this as often as possible; it advances the sweep by at most one
+// step per invocation, based on elapsed time. Never blocks.
+void updatePaw() {
+    const unsigned long now = millis();
+    switch (pawPhase) {
+        case PAW_MOVING_UP:
+            if (now - pawLastStep >= PAW_UP_STEP_DELAY_MS) {
+                pawLastStep = now;
+                servo.write(++pawPos);
+                if (pawPos >= PAW_UP) {
+                    pawPhase = PAW_DWELL_TOP;
+                }
+            }
+            break;
+        case PAW_DWELL_TOP:
+            if (now - pawLastStep >= PAW_DWELL_TOP_MS) {
+                pawLastStep = now;
+                pawPhase = PAW_MOVING_DOWN;
+            }
+            break;
+        case PAW_MOVING_DOWN:
+            if (now - pawLastStep >= PAW_DOWN_STEP_DELAY_MS) {
+                pawLastStep = now;
+                servo.write(--pawPos);
+                if (pawPos <= PAW_DOWN) {
+                    pawPhase = PAW_DWELL_BOTTOM;
+                }
+            }
+            break;
+        case PAW_DWELL_BOTTOM:
+            if (now - pawLastStep >= PAW_DWELL_BOTTOM_MS) {
+                pawLastStep = now;
+                pawPhase = PAW_MOVING_UP;
+            }
+            break;
+    }
+}
+
 constexpr unsigned long REPORT_INTERVAL_MS = 250;
 unsigned long lastReport = 0;
 
 void loop() {
+    updatePaw();            // keep the paw sweeping
+
     const unsigned long now = millis();
 
     // --- Read inputs ---
     const bool keyPresent = digitalRead(PIN_TAIL_SWITCH) == (KEY_PRESENT_WHEN_HIGH ? HIGH : LOW);
     const bool doorOpen   = digitalRead(PIN_DOOR_SWITCH) == (DOOR_OPEN_WHEN_HIGH   ? HIGH : LOW);
 
+    // Sample distance ONLY during a dwell phase (top or bottom), never while the
+    // servo is stepping: when it's parked there are no current spikes coupling
+    // into the sensor, and the blocking pulseIn is "free" since the dwell is idle
+    // time anyway. Sampling at BOTH ends refreshes the median twice per sweep, so
+    // detection reacts in ~half the time vs. bottom-only.
     static unsigned long lastDist = 0;
-    if (now - lastDist >= DIST_INTERVAL_MS) {
+    if ((pawPhase == PAW_DWELL_BOTTOM || pawPhase == PAW_DWELL_TOP)
+        && now - lastDist >= DIST_INTERVAL_MS) {
         lastDist = now;
+
         pushDistance(readCM());
     }
     const long cm = medianDistance();  // filtered distance
