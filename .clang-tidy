@@ -1,0 +1,29 @@
+# Embedded-sane clang-tidy config for the KeyCat Arduino sketch.
+#
+# We keep the high-signal checks (real bugs, the static analyzer, perf) and
+# silence the ones that are pure noise in a single-file AVR sketch:
+#   - everything is pulled in transitively via <Arduino.h> (include-cleaner)
+#   - file-scope globals are normal in a sketch (use-internal-linkage)
+#   - short names like cm / r / g / b are perfectly clear (identifier-length)
+#   - 1/0 used as bool args for LED channels is fine (implicit-bool-conversion)
+#   - the emotion if/else legitimately maps two conditions to HAPPY (branch-clone)
+#   - r/g/b are swappable by nature (easily-swappable-parameters)
+#
+# Braces-around-statements is INTENTIONALLY left on: we want braces everywhere.
+Checks: >
+  bugprone-*,
+  clang-analyzer-*,
+  performance-*,
+  readability-*,
+  cert-*,
+  misc-*,
+  -readability-magic-numbers,
+  -readability-identifier-length,
+  -readability-implicit-bool-conversion,
+  -readability-function-cognitive-complexity,
+  -misc-use-internal-linkage,
+  -misc-include-cleaner,
+  -bugprone-branch-clone,
+  -bugprone-easily-swappable-parameters
+WarningsAsErrors: ''
+HeaderFilterRegex: 'src/.*'
