@@ -24,6 +24,20 @@ constexpr int PAW_DOWN = 20;
 //Buzzer PIN
 constexpr uint8_t PIN_BUZZER = 12;
 
+
+// --- Behaviour tuning ---------------------------------------------------
+// Person detection with hysteresis (prevents flicker at the boundary):
+// enter "present" at/under NEAR, leave only at/over FAR.
+constexpr long          PERSON_NEAR_CM      = 40;
+constexpr long          PERSON_FAR_CM       = 60;
+// Distance is median-filtered over the last N samples to reject the HC-SR04's
+// frequent single-sample spikes / dropouts.
+constexpr uint8_t       DIST_MEDIAN_N       = 5;
+constexpr long          DIST_NO_ECHO_CM     = 999;  // sentinel: counts as "far"
+// How often to ping the distance sensor (its pulseIn is the only slow call).
+// N samples at this interval = the median window (here 5 x 100ms = 0.5s).
+constexpr unsigned long DIST_INTERVAL_MS    = 100;
+
 // --- Input polarity -----------------------------------------------------
 // NC + COM wiring reads LOW at rest and HIGH when actuated. Flip a flag here
 // if the Serial readout disagrees with physical reality.
@@ -61,6 +75,39 @@ long readCM() {
     return dur == 0 ? -1 : dur / 58;        // -1 = no echo
 }
 
+// --- Median-filtered distance (rejects HC-SR04 spikes/dropouts) ---
+long    distSamples[DIST_MEDIAN_N] = {0};
+uint8_t distCount = 0;   // valid samples so far (until the ring buffer fills)
+uint8_t distHead  = 0;   // next write index
+
+void pushDistance(long cm) {
+    distSamples[distHead] = (cm < 0) ? DIST_NO_ECHO_CM : cm;  // no echo -> "far"
+    distHead = (distHead + 1) % DIST_MEDIAN_N;
+    if (distCount < DIST_MEDIAN_N) {
+        distCount++;
+    }
+}
+
+long medianDistance() {
+    if (distCount == 0) {
+        return DIST_NO_ECHO_CM;
+    }
+    long tmp[DIST_MEDIAN_N];
+    for (uint8_t i = 0; i < distCount; i++) {
+        tmp[i] = distSamples[i];
+    }
+    for (uint8_t i = 1; i < distCount; i++) {   // insertion sort (N is tiny)
+        const long key = tmp[i];
+        int8_t j = static_cast<int8_t>(i - 1);
+        while (j >= 0 && tmp[j] > key) {
+            tmp[j + 1] = tmp[j];
+            j--;
+        }
+        tmp[j + 1] = key;
+    }
+    return tmp[distCount / 2];
+}
+
 constexpr unsigned long REPORT_INTERVAL_MS = 250;
 unsigned long lastReport = 0;
 
@@ -71,7 +118,20 @@ void loop() {
     const bool keyPresent = digitalRead(PIN_TAIL_SWITCH) == (KEY_PRESENT_WHEN_HIGH ? HIGH : LOW);
     const bool doorOpen   = digitalRead(PIN_DOOR_SWITCH) == (DOOR_OPEN_WHEN_HIGH   ? HIGH : LOW);
 
-    const long cm = readCM();
+    static unsigned long lastDist = 0;
+    if (now - lastDist >= DIST_INTERVAL_MS) {
+        lastDist = now;
+        pushDistance(readCM());
+    }
+    const long cm = medianDistance();  // filtered distance
+
+    // Person detection with hysteresis so it can't flicker at the boundary.
+    static bool personPresent = false;
+    if (!personPresent && cm <= PERSON_NEAR_CM) {
+        personPresent = true;
+    } else if (personPresent && cm >= PERSON_FAR_CM) {
+        personPresent = false;
+    }
 
     // --- Throttled status report ---
     if (now - lastReport >= REPORT_INTERVAL_MS) {
@@ -79,9 +139,10 @@ void loop() {
 
         Serial.print(F("KEY="));    Serial.print(keyPresent ? F("yes") : F("no"));
         Serial.print(F(" DOOR="));  Serial.print(doorOpen   ? F("open") : F("closed"));
+        Serial.print(F(" PERSON=")); Serial.print(personPresent ? F("yes") : F("no"));
 
         Serial.print(F(" DIST="));
-        if (cm < 0) {
+        if (cm >= DIST_NO_ECHO_CM) {
             Serial.print(F("--"));
         } else {
             Serial.print(cm);
