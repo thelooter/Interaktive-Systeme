@@ -1,0 +1,9 @@
+# PlatformIO build output
+.pio
+
+# clangd cache + generated compilation database
+.cache
+compile_commands.json
+
+# JetBrains IDE config
+.idea
